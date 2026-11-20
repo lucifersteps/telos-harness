@@ -75,3 +75,5 @@ Apple 扩展能力的验证入口：`tests/business_tests/test_extended_apple.py
 ## 分支职责
 
 main 提供微信与 Apple 连接、百度地图、DSH 原生能力、用户定时任务和基础主动联系。experimental 额外提供目标督促与行为健康分析。共有故障先修 main，再合入 experimental；涉及两边已有相同代码的修复可共用提交。实验功能不可通过 main 的配置开关重新加载。构建和发布必须注明分支；实验发布使用 prerelease，不替换历史正式附件。
+
+- [DSH 0.2.2-rc.5 适配验证](dsh-0.2.2-rc.5-validation.md)：本机升级、Office 接口、工具限制与实验版回归。

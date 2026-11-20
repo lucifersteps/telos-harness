@@ -28,6 +28,8 @@ def test_host_accepts_supported_versions_and_rejects_next_minor():
         '0.2.1': True,
         '0.2.2-0': True,
         '0.2.2-rc.1': True,
+        '0.2.2-rc.3': True,
+        '0.2.2-rc.5': True,
         '0.2.2': True,
         '0.2.99': True,
         '0.3.0-0': False,
