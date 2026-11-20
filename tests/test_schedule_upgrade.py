@@ -114,4 +114,9 @@ async def test_installed_habit_tools_coexist_with_new_host_and_current_state(tmp
         state=states(h.model.requests[-1]);assert len(state)==1
         assert 'habit-coach:current' in state[0]['current']
         assert not h.services.apple.writes
+        await h.action('apply',habit_coach={'enabled':True,'data_dir':str(tmp_path/'isolated-habit-data')})
+        assert h.get()['proactive']['modules']['habit_coach']['phase']=='conflict'
+        h.model.script=[call('still-available',{},'habit_context'),'独立习惯工具仍正常。']
+        await send(h,'habit-conflict','再次读取习惯上下文')
+        assert not results(h.model.requests[-1])[-1].get('is_error')
     finally:await h.close()

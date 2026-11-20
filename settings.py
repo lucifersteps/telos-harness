@@ -28,9 +28,14 @@ def runtime_options(config):
             or not all(isinstance(model.get(k),str) and model[k].strip() for k in ('provider','model'))
             or any(not isinstance(v,str) or not v.strip() or len(v)>256 for v in model.values())):
             raise ValueError('请选择有效的 DSH 模型。')
+    habits=config.get('habit_coach',{'enabled':False})
+    if not isinstance(habits,dict) or set(habits)-{'enabled','data_dir'} or type(habits.get('enabled',False)) is not bool or ('data_dir' in habits and (not isinstance(habits['data_dir'],str) or not Path(habits['data_dir']).is_absolute())):
+        raise ValueError('习惯模块配置无效。')
     from proactive import validate
     proactive=validate(config.get('proactive'))
-    return {'health_receiver':health_receiver_options(config),'proactive':proactive,'direct_write':direct,'tools':{'apple':True,'maps':True,**tools},'model_selection':model}
+    if 'habit_coach' in config and not habits.get('enabled',False):
+        proactive['modules']['habit_coach']['enabled']=False
+    return {'habit_coach':{'enabled':False,**habits},'health_receiver':health_receiver_options(config),'proactive':proactive,'direct_write':direct,'tools':{'apple':True,'maps':True,**tools},'model_selection':model}
 
 def read_config(root):
     path=Path(root)/'config.json'

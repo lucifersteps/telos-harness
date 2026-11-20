@@ -15,7 +15,7 @@ export function businessContextView(state) {
 export function proactiveContextView(context) {
   const {settings}=context;
   const events=context.events.map(event=>({
-    kind:event.kind,due:event.due,expires:event.expires,state:event.state,
+    ...(event.feature_id?{feature_id:event.feature_id,feature_request:event.feature_request}:{}),kind:event.kind,due:event.due,expires:event.expires,state:event.state,
     ...(event.budget_notice?{budget_notice:true}:{}),
     ...(event.observation_window?{observation_window:event.observation_window,health_mentions:event.health_mentions}:{}),
     ...(event.habit_reminder_allowed!==undefined?{habit_reminder_allowed:event.habit_reminder_allowed}:{}),
@@ -42,7 +42,7 @@ export function proactiveInput(message,event,activityCheck=null) {
       ?'这是本轮必须执行的主动通知任务。请先完成下方 prompt 要求的实时查询，再调用 notify_user 发送一条简短消息，最后结束本轮。没有新变化或查询失败也要简短如实通知。不能用“先不打扰”、普通最终文本或 schedule_next_check 代替本次 notify_user。此前静默记录及其他检查的条件不适用于本轮。\n'
       :'这是当前主动检查，按下方 prompt 和当前策略判断；需要通知时调用 notify_user，否则可静默。\n')+
     '只应用可信上下文中当前启用的策略；停用后不沿用历史策略的提示词、查询前置条件或诊断要求。当前策略的读取与发送条件满足后才通知，事实不明时保留未知。\n'+
-    stableContext({kind:event.kind,due:event.due,expires:event.expires,prompt:event.prompt,
+    stableContext({...(event.feature_id?{feature_id:event.feature_id,feature_request:event.feature_request}:{}),kind:event.kind,due:event.due,expires:event.expires,prompt:event.prompt,
       ...(activityCheck?{activity_check:activityCheck}:{})});
   return {...message,content:[...message.content,{type:'text',text:instruction}]};
 }

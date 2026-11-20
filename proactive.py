@@ -10,6 +10,7 @@ import time
 from zoneinfo import ZoneInfo
 
 import proactive_policies as policies
+from proactive_features import FeatureStore
 
 DEFAULT_PROMPT = '结合当前对话和相关事实判断是否值得联系；有具体事项时发一条简短消息，没有合适内容则静默，不为凑消息编造问题。'
 PRESETS = [
@@ -22,6 +23,7 @@ PRESETS = [
 
 def defaults():
     return {'enabled': False, 'session': '', 'timezone': 'Asia/Shanghai',
+        'modules': {'habit_coach': {'enabled': False}},
         'policy': policies.defaults(), 'notification_mode': 'on_demand',
         'heartbeat': {'enabled': True, 'interval_minutes': 30, 'start': '08:00', 'end': '01:00', 'prompt': DEFAULT_PROMPT},
         'fixed': [{'id': i, 'enabled': False, 'time': t, 'prompt': p, 'days': list(range(7))} for i, t, p in PRESETS]}
@@ -46,6 +48,9 @@ def validate(value=None):
         ZoneInfo(base['timezone'])
     except (ValueError, KeyError):
         raise ValueError('无效的 IANA 时区。') from None
+    modules = base['modules']
+    if not isinstance(modules, dict) or set(modules) != {'habit_coach'} or not isinstance(modules['habit_coach'], dict) or set(modules['habit_coach']) != {'enabled'} or type(modules['habit_coach']['enabled']) is not bool:
+        raise ValueError('无效的主动消息模块配置。')
     hb = {**defaults()['heartbeat'], **base['heartbeat']} if isinstance(base['heartbeat'], dict) else {}
     if set(hb) != set(defaults()['heartbeat']) or type(hb['enabled']) is not bool:
         raise ValueError('无效的 heartbeat 配置。')
@@ -95,7 +100,7 @@ def absolute_time(value):
     return dt.timestamp()
 
 
-class ProactiveStore:
+class ProactiveStore(FeatureStore):
     def __init__(self, root, now=time.time):
         self.root = Path(root); self.path = self.root / 'business.sqlite'; self.now = now
         self.root.mkdir(parents=True, exist_ok=True)
@@ -109,11 +114,12 @@ class ProactiveStore:
                 state TEXT NOT NULL DEFAULT 'planned', task_id TEXT, input_id TEXT, message TEXT,
                 detail TEXT DEFAULT '', created REAL NOT NULL);
               CREATE UNIQUE INDEX IF NOT EXISTS proactive_input ON proactive_events(input_id) WHERE input_id IS NOT NULL;
+              CREATE TABLE IF NOT EXISTS proactive_module_status (feature_id TEXT PRIMARY KEY, status TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS proactive_calls (session TEXT, call_id TEXT, result TEXT, PRIMARY KEY(session,call_id));
             ''')
             db.execute('BEGIN IMMEDIATE')
             columns={r['name'] for r in db.execute('PRAGMA table_info(proactive_events)')}
-            for name,kind in [('observation','TEXT'),('sent_at','REAL'),('checked_at','REAL')]:
+            for name,kind in [('retry_after','REAL NOT NULL DEFAULT 0'),('dispatch_generation','INTEGER NOT NULL DEFAULT 0'),('feature_id',"TEXT NOT NULL DEFAULT 'checkin'"),('feature_payload',"TEXT NOT NULL DEFAULT '{}'"),('observation','TEXT'),('sent_at','REAL'),('checked_at','REAL')]:
                 if name not in columns:db.execute(f'ALTER TABLE proactive_events ADD COLUMN {name} {kind}')
 
     @contextmanager
@@ -142,18 +148,26 @@ class ProactiveStore:
                 for event in db.execute("SELECT id,prompt FROM proactive_events WHERE kind='heartbeat' AND state IN ('planned','running','queued')").fetchall():
                     if policies.owns_prompt(previous['policy'],'heartbeat',event['prompt']):
                         db.execute('UPDATE proactive_events SET prompt=? WHERE id=?',(previous['heartbeat']['prompt'],event['id']))
-            if previous==config and not from_core:
+            # Module-only changes must not invalidate another module's tasks.
+            if previous and previous['modules'] != config['modules']:
+                for feature, options in config['modules'].items():
+                    if options != previous['modules'].get(feature):
+                        db.execute("UPDATE proactive_events SET state='cancelled',detail='模块配置已修改' WHERE feature_id=? AND state IN ('planned','running','queued')", (feature,))
+            same_core = previous is not None and {k:v for k,v in previous.items() if k!='modules'} == {k:v for k,v in config.items() if k!='modules'}
+            if same_core and not from_core:
                 if row['config']!=encoded:db.execute('UPDATE proactive_state SET config=? WHERE singleton=1',(encoded,))
-            elif row and not from_core and {k:v for k,v in previous.items() if k!='policy'}=={k:v for k,v in config.items() if k!='policy'}:
+            elif row and not from_core and {k:v for k,v in previous.items() if k not in ('policy','modules')}=={k:v for k,v in config.items() if k not in ('policy','modules')}:
                 # Policy-only changes preserve heartbeat/fixed identities and times.
                 # Old in-flight work and policy-created followups cannot leak across.
-                db.execute("UPDATE proactive_events SET state='cancelled',detail='主动消息策略已修改' WHERE state IN ('running','queued') OR (kind='followup' AND state='planned')")
+                db.execute("UPDATE proactive_events SET state='cancelled',detail='主动消息策略已修改' WHERE feature_id='checkin' AND (state IN ('running','queued') OR (kind='followup' AND state='planned'))")
                 db.execute('UPDATE proactive_state SET config=? WHERE singleton=1',(encoded,))
             else:
                 revision += 1
-                db.execute("UPDATE proactive_events SET state='cancelled',detail='配置已修改' WHERE state IN ('planned','running','queued')")
+                db.execute("UPDATE proactive_events SET state='cancelled',detail='配置已修改' WHERE feature_id='checkin' AND state IN ('planned','running','queued')")
                 db.execute('INSERT INTO proactive_state VALUES(1,?,?,?) ON CONFLICT(singleton) DO UPDATE SET config=excluded.config,revision=excluded.revision',
                            (encoded, revision, 0))
+            if previous and (not config['enabled'] or previous['session'] != config['session']):
+                db.execute("UPDATE proactive_events SET state='cancelled',detail='主动消息已关闭或接收会话已改变' WHERE state IN ('planned','running','queued')")
             paused = db.execute('SELECT paused_until FROM proactive_state WHERE singleton=1').fetchone()[0]
         return config, revision, paused
 
@@ -171,7 +185,9 @@ class ProactiveStore:
     def eligible(self, event, *, execution=False):
         config, revision, paused = self.sync(); now = self.now()
         event=self.event(event['id'],event['session'])
-        if not config['enabled'] or event['revision'] != revision or event['session'] != config['session']:
+        if not config['enabled'] or event['session'] != config['session'] or (event['feature_id']=='checkin' and event['revision'] != revision):
+            return False
+        if event['feature_id']!='checkin' and not config['modules'].get(event['feature_id'],{}).get('enabled'):
             return False
         if event['state'] not in (('planned', 'running', 'queued', 'sent', 'unknown') if execution else ('planned', 'running', 'queued')):
             return False
@@ -207,16 +223,16 @@ class ProactiveStore:
                     if hb['enabled'] and active and (minute - start) % 1440 % hb['interval_minutes'] == 0:
                         self._insert(db, config['session'], revision, 'heartbeat', float(stamp), hb['prompt'], state='covered' if matches else 'planned')
         with self.db() as db:
-            return [dict(r) for r in db.execute("SELECT * FROM proactive_events WHERE state='planned' AND expires>=? ORDER BY due,kind", (now,))]
+            return [dict(r) for r in db.execute("SELECT * FROM proactive_events WHERE state='planned' AND expires>=? AND retry_after<=? ORDER BY due,kind", (now,now))]
 
-    def bind_task(self, event_id, session, task_id):
+    def bind_task(self, event_id, session, task_id, generation=0):
         self.event(event_id, session)
         with self.db() as db:
-            db.execute('UPDATE proactive_events SET task_id=? WHERE id=? AND (task_id IS NULL OR task_id=?)', (task_id, event_id, task_id))
+            db.execute('UPDATE proactive_events SET task_id=? WHERE id=? AND dispatch_generation=? AND (task_id IS NULL OR task_id=?)', (task_id, event_id, generation, task_id))
 
     def admit(self, event_id, session, task_id, input_id):
         event = self.event(event_id, session)
-        if event['task_id'] != task_id or self.now() < event['due'] or not self.eligible(event, execution=True):
+        if event['task_id'] != task_id or self.now() < max(event['due'], event['retry_after']) or not self.eligible(event, execution=True):
             return {'allowed': False}
         with self.db() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -229,6 +245,10 @@ class ProactiveStore:
 
     def _render_event(self,event,config):
         event=dict(event);base=event['prompt'];fixed_id=''
+        if event.get('feature_id','checkin')!='checkin':
+            event['notification_required']=True
+            event['feature_request']=json.loads(event['feature_payload'])
+            return event
         if event['kind']=='heartbeat':
             current=config['heartbeat']['prompt']
             if base==current or policies.owns_prompt(config['policy'],event['kind'],base):base=current
@@ -249,15 +269,16 @@ class ProactiveStore:
             events = [dict(r) for r in db.execute(f'SELECT * FROM proactive_events WHERE session=? AND input_id IN ({placeholders})', (session, *input_ids))] if input_ids else []
             recent = [dict(r) for r in db.execute("SELECT kind,due,state,message,detail FROM proactive_events WHERE session=? AND state NOT IN ('planned','covered') AND due<=? ORDER BY due DESC LIMIT 12", (session,self.now()))]
             notifications = [dict(r) for r in db.execute("SELECT kind,due,state,message,observation,sent_at,detail FROM proactive_events WHERE session=? AND message IS NOT NULL AND state IN ('queued','sent','unknown') ORDER BY COALESCE(sent_at,due) DESC LIMIT 8", (session,))]
-            pending = [dict(r) for r in db.execute("SELECT * FROM proactive_events WHERE session=? AND state='planned' AND kind IN ('fixed','followup') AND due>? AND revision=(SELECT revision FROM proactive_state WHERE singleton=1) ORDER BY due LIMIT 8", (session,self.now()))]
+            pending = [dict(r) for r in db.execute("SELECT * FROM proactive_events WHERE session=? AND state='planned' AND kind IN ('fixed','followup') AND due>? AND (feature_id!='checkin' OR revision=(SELECT revision FROM proactive_state WHERE singleton=1)) ORDER BY due LIMIT 8", (session,self.now()))]
         zone = ZoneInfo(config['timezone'])
         events=[self._render_event(e,config) for e in events]
         for event in events:
+            if event['feature_id']!='checkin':continue
             end=event.get('checked_at') or self.now()
             with self.db() as db:
-                last=db.execute("SELECT COALESCE(sent_at,due) AS at,sent_at FROM proactive_events WHERE session=? AND id!=? AND state='sent' AND message IS NOT NULL AND COALESCE(sent_at,due)<=? ORDER BY at DESC LIMIT 1",(session,event['id'],end)).fetchone()
+                last=db.execute("SELECT COALESCE(sent_at,due) AS at,sent_at FROM proactive_events WHERE session=? AND feature_id='checkin' AND id!=? AND state='sent' AND message IS NOT NULL AND COALESCE(sent_at,due)<=? ORDER BY at DESC LIMIT 1",(session,event['id'],end)).fetchone()
                 day=datetime.fromtimestamp(end,zone).replace(hour=0,minute=0,second=0,microsecond=0).timestamp()
-                morning_sent=db.execute("SELECT 1 FROM proactive_events WHERE session=? AND id!=? AND state='sent' AND COALESCE(sent_at,due)>=? AND COALESCE(sent_at,due)<=? LIMIT 1",(session,event['id'],day+5*3600,end)).fetchone()
+                morning_sent=db.execute("SELECT 1 FROM proactive_events WHERE session=? AND feature_id='checkin' AND id!=? AND state='sent' AND COALESCE(sent_at,due)>=? AND COALESCE(sent_at,due)<=? LIMIT 1",(session,event['id'],day+5*3600,end)).fetchone()
             start=last['at'] if last else end-3600
             event['observation_window']={'start':datetime.fromtimestamp(max(start,end-31*86400),zone).isoformat(),
                 'end':datetime.fromtimestamp(end,zone).isoformat(),'basis':'last_delivered' if last and last['sent_at'] else 'legacy_schedule_time' if last else 'first_check_last_hour',
@@ -266,9 +287,9 @@ class ProactiveStore:
             event['health_mentions']={'sleep_allowed':(5<=hour<11 and not morning_sent) or hour>=22 or hour<2,
                 'sleep_context':'first_morning' if 5<=hour<11 and not morning_sent else 'bedtime' if hour>=22 or hour<2 else 'not_relevant',
                 'workout_recent_minutes':60}
-        pending=[{k:v for k,v in self._render_event(e,config).items() if k in ('kind','due','prompt')} for e in pending]
+        pending=[{k:v for k,v in self._render_event(e,config).items() if k in ('feature_id','kind','due','prompt')} for e in pending]
         return {'events':events,'recent':recent,'recent_notifications':notifications,'pending_checks':pending,
-            'policy':policies.view(config['policy'],datetime.fromtimestamp(self.now(),zone)),
+            'policy':({'enabled':False,'id':None,'context':{},'config':{}} if events and events[0]['feature_id']!='checkin' else policies.view(config['policy'],datetime.fromtimestamp(self.now(),zone))),
             'settings':{'enabled':config['enabled'] and config['session']==session,'timezone':config['timezone'],
                 'preferences':config['heartbeat']['prompt'],'paused_until':paused},
             'now':datetime.fromtimestamp(self.now(),zone).isoformat()}
@@ -325,6 +346,7 @@ class ProactiveStore:
                     ref = json.loads(r['value'])
                     refs.append({'session': r['session'], 'label': ref.get('user_id', r['session'])})
             pending = [dict(r) for r in db.execute("SELECT * FROM proactive_events WHERE state IN ('planned','running','queued') AND (kind='followup' OR due<?) ORDER BY due LIMIT 100", (self.now()+3600,))]
-            recent = [dict(r) for r in db.execute("SELECT id,session,kind,due,state,detail,message,observation,sent_at FROM proactive_events WHERE state NOT IN ('planned','covered') AND due<=? ORDER BY due DESC LIMIT 30", (self.now(),))]
-        pending=[{k:v for k,v in self._render_event(e,config).items() if k in ('id','session','kind','due','prompt','state')} for e in pending]
-        return {'config': config, 'policy_catalog':policies.catalog(), 'paused_until': paused, 'sessions': refs, 'pending': pending, 'recent': recent}
+            recent = [dict(r) for r in db.execute("SELECT id,session,feature_id,kind,due,state,detail,message,observation,sent_at FROM proactive_events WHERE state NOT IN ('planned','covered') AND due<=? ORDER BY due DESC LIMIT 30", (self.now(),))]
+        pending=[{k:v for k,v in self._render_event(e,config).items() if k in ('id','session','feature_id','kind','due','prompt','state')} for e in pending]
+        with self.db() as db:modules={r[0]:json.loads(r[1]) for r in db.execute('SELECT feature_id,status FROM proactive_module_status')}
+        return {'modules':modules,'config': config, 'policy_catalog':policies.catalog(), 'paused_until': paused, 'sessions': refs, 'pending': pending, 'recent': recent}

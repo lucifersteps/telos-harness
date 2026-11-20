@@ -1,8 +1,8 @@
 # Telos
 
-**当前分支：experimental（实验版）。** 在 [main 核心版](https://github.com/lucifersteps/telos-harness/tree/main) 基础上保留目标执行督促、可插拔策略、ActivityWatch/屏幕时间/健康查询、行为观察和健康接收端。稳定性与兼容修复两边共用；实验分支持续同步 main。
+**当前分支：codex/modular-proactive（实验功能开发）。** 在 [main 核心版](https://github.com/lucifersteps/telos-harness/tree/main) 基础上保留目标执行督促、可插拔策略、ActivityWatch/屏幕时间/健康查询、行为观察和健康接收端。稳定性与兼容修复两边共用；实验分支持续同步 main。
 
-当前实验预发布版为 [0.6.1-experimental.1](https://github.com/lucifersteps/telos-harness/releases/tag/v0.6.1-experimental.1)。最新正式核心版仍为 [0.6.0](https://github.com/lucifersteps/telos-harness/releases/tag/v0.6.0)，两种版本沿用同一插件和数据目录，按需切换，不同时启动两个微信实例。
+当前本地候选版本为 **0.7.0-experimental.1**，新增主动消息协调层与内置 Habit Coach，尚未公开发布。习惯模块默认关闭，启用步骤和模块边界见[开发说明](docs/development/proactive.md)。已发布的实验版可从 [0.6.1-experimental.1](https://github.com/lucifersteps/telos-harness/releases/tag/v0.6.1-experimental.1) 获取。
 
 **事务交给 Telos 打理，忙碌也能有条不紊。**
 
@@ -66,7 +66,7 @@ DeepSeek Harness（下文简称 DSH）支持桌面版和 CLI，两种方式使�
 | 项目 | 要求 |
 | --- | --- |
 | 电脑 | macOS 14 或更新版本，Apple Silicon（M 系列芯片）；目前不支持 Intel Mac、Windows、Linux |
-| 宿主 | 已验证 DSH **0.2.1-rc.2 / rc.3**，并适配桌面版 **0.2.2-rc.1** |
+| 宿主 | 已验证 DSH **0.2.1-rc.2 / rc.3**，并适配桌面版 **0.2.2-rc.1 / rc.5** |
 | 模型 | DSH 中可用的模型连接；可复用已有配置，或登录账号、填写自己的 API Key |
 | 微信 | 用户本人扫码登录 |
 | Apple 功能 | 首次配置默认开启日历和提醒事项，由用户在 macOS 弹窗中授权 |

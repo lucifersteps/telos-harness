@@ -17,6 +17,7 @@ import {mountUserMemory} from './memory.mjs';
 import {mountDocumentTools} from './documents.mjs';
 import {mountHostTools} from './host-tools.mjs';
 import {mountImageTools} from './images.mjs';
+import {mountHabits} from './habits.mjs';
 import {createProactive} from './proactive.mjs';
 import {businessContextView,stableContext} from './runtime-context.mjs';
 import {mountCurrentState,CurrentStateRegistry} from './current-state.mjs';
@@ -34,6 +35,12 @@ export async function apply(ctx) {
   const proactive=createProactive(ctx,service,()=>{
     const native=scheduler.scope.get('schedule');return native&&proactiveSchedule(native);
   });
+  // One shared port; caller identity stays in per-agent WeakMaps. Per-session
+  // provide() would collide when a second conversation opens.
+  ctx.provide('conversationCapabilities',proactive.features);
+  try {service.habitState=await mountHabits(ctx,service.habitOptions,proactive.features);}
+  catch(error){service.habitState={phase:'failed',error:error.message};console.error('Telos habits: '+error.message);}
+  await post(service,'/proactive/module-status',{feature_id:'habit_coach',status:service.habitState});
   const scheduler=createScheduler(ctx,service,scheduleNamespace,open,proactive);
   const managed=new Set(),turnEvents=new Map(),waiting=new Map();
   ctx.on('session/event',(session,event)=>{
@@ -56,6 +63,7 @@ export async function apply(ctx) {
   const history=ctx.isolate('sessionQuery');
   await history.plugin(SqliteSessionQuery,{path:':memory:',openAt:'first-search',readWindowMax:10});
   async function setup(scope,agent,memoryDirectory) {
+    const unbind=proactive.features.bindAgent(agent,memoryDirectory);scope.effect(()=>unbind);
     const currentState=mountCurrentState(scope,agent);
     const retention=mountContextRetention(scope,agent,service);
     const proactiveTurn=proactive.mount(scope,agent);
@@ -150,9 +158,13 @@ export async function apply(ctx) {
   const server=createServer(async(req,res)=>{
     if(req.headers.authorization!=='Bearer '+service.token){res.writeHead(403);res.end();return;}
     try {
-      if(req.method!=='POST'||!['/steer','/transcribe'].includes(req.url))throw new Error('Unsupported channel operation');
+      if(req.method!=='POST'||!['/steer','/transcribe','/proactive-check'].includes(req.url))throw new Error('Unsupported channel operation');
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>24*1024*1024)throw new Error('Input too large');}
       const data=JSON.parse(raw);
+      if(req.url==='/proactive-check'){
+        const allowed=await proactive.features.check(data.event,data.event.input_id,true);
+        res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({allowed}));return;
+      }
       if(req.url==='/transcribe'){
         const controller=new AbortController();
         const closed=()=>{if(!res.writableEnded)controller.abort();};res.on('close',closed);

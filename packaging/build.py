@@ -28,7 +28,7 @@ def main():
     os.environ['PYINSTALLER_CONFIG_DIR']=str(build/'cache')
     os.environ['CLANG_MODULE_CACHE_PATH']=str(build/'clang-cache')
     if package.exists():shutil.rmtree(package)
-    shutil.copytree(ROOT/'plugin',package)
+    shutil.copytree(ROOT/'plugin',package,ignore=shutil.ignore_patterns('tests','integrations'))
     shutil.copytree(ROOT/'skills',package/'skills')
     shutil.copytree(ROOT/'personas',package/'personas')
     # Public metadata lives at the repository root; plugin/package.json is a test fixture.

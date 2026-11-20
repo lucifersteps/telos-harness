@@ -78,7 +78,8 @@ class ScheduledDelivery:
                         if not self.proactive.eligible(event):
                             with self.business.db() as db:db.execute('UPDATE messages SET delivered=1 WHERE id=?',(key,))
                             continue
-                        def before_part():
+                        async def before_part():
+                            if not await self.feature_delivery_allowed(event):return False
                             self.known_ref(session)
                             if not self.proactive.eligible(self.proactive.event(proactive_id,session)):
                                 return False

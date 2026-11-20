@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "timezone": "Asia/Shanghai",
+  "day_start": "00:00",
+  "target": {
+    "name": "请替换为用户选定的真实任务名",
+    "kind": "positive",
+    "frequency": "daily",
+    "target": 1
+  },
+  "shortcuts": {
+    "read": {
+      "name": "Telos-Streaks-读取指定任务",
+      "verified": false,
+      "unattended": false,
+      "lifecycle_verified": false,
+      "input": "none",
+      "output": "json-v1",
+      "date": "today"
+    },
+    "complete": {
+      "name": "Telos-Streaks-完成指定任务",
+      "verified": false,
+      "unattended": false,
+      "input": "none",
+      "output": "none",
+      "date": "today"
+    },
+    "history": {
+      "name": "Telos-Streaks-导出指定任务",
+      "verified": false,
+      "unattended": false,
+      "input": "none",
+      "output": "csv-v1",
+      "date": "today",
+      "columns": {},
+      "statuses": {}
+    }
+  }
+}

@@ -46,7 +46,7 @@ export async function runtime(ctx,paths,config,onFailure,onHealthState) {
   // runtime are not injectable yet. Otherwise awaiting WeChat merely returns
   // its dependency-waiting fiber and falsely reports startup as complete.
   await ctx.plugin({name:'telos-business-bridge',apply(scope){
-    scope.provide('telosBusiness',{url:ready.url,token,maxSteps:config.max_steps,skillsDir:join(paths.pkg,'skills'),tools:config.tools,modelSelection:config.model_selection});
+    scope.provide('telosBusiness',{url:ready.url,token,maxSteps:config.max_steps,skillsDir:join(paths.pkg,'skills'),tools:config.tools,modelSelection:config.model_selection,habitOptions:config.habit_coach,habitState:{phase:'disabled'}});
   }});
   await ctx.plugin(WeChat);
 }

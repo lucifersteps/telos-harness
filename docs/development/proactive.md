@@ -2,24 +2,52 @@
 
 Telos 复用 DSH 原生 Agent、会话历史、用户记忆和定时任务。这个功能只增加主动联系配置、检查记录和显式通知工具，不运行第二套模型循环。
 
+## 模块协调层（0.7.0-experimental.1）
+
+协调层管理模块注册、持久化事件、可信会话身份、原生定时调度与发送。模块提供业务工具、提示词及执行／投递资格检查，不持有自己的微信发送器。每个后台轮次只执行一个模块；目标检查与习惯回访可同时启用，但不会把两套策略叠加到同一轮。
+
 ```mermaid
 flowchart TD
-    UI[插件配置：heartbeat、固定提醒、偏好] --> Policy[生成持久化检查计划]
-    Policy --> Collision{同一时刻有固定提醒？}
-    Collision -->|是| Fixed[仅登记固定提醒，跳过该次 heartbeat]
-    Collision -->|否| Heartbeat[登记 heartbeat]
-    Fixed --> Timer[DSH 原生持久化调度]
-    Heartbeat --> Timer
-    Next[Agent：schedule_next_check] --> Timer
-    Timer --> Gate[检查开关、暂停、有效期、任务身份]
-    Gate --> Agent[原生 Agent：近期对话、用户记忆、主动偏好、实时查询]
-    Agent -->|heartbeat / 固定提醒| Required[读取所需事实并提交通知]
-    Required --> Outbox
-    Agent -->|稍后再检查| Next
-    Agent -->|notify_user| Outbox[现有微信发送队列与分段回执]
-    Outbox --> History[保存投递结果供下一次判断]
-    History --> Agent
+    Core[目标 heartbeat / 已有固定提醒 / 目标 followup] --> Coordinator[主动消息协调层]
+    Habit[习惯模块：用户约定的回访] --> Coordinator
+    Coordinator --> Journal[持久化事件：模块、会话、计划版本、到期时间]
+    Journal --> Timer[DSH 原生定时器]
+    Timer --> Gate[核对总开关、暂停、有效期、模块资格]
+    Gate --> Agent[原生 Agent：本轮模块策略]
+    Agent --> Queue[notify_user / 共享微信发送队列]
+    Queue --> Check[每段发送前再次核对模块与额度]
+    Check --> Receipt[持久化投递回执]
 ```
+
+**启动方式。** Telos 启动时注册启用的模块，模块注册本身不调用模型。已有目标模块 `checkin` 仍用 heartbeat、固定提醒和 followup。习惯模块 `habit_coach` 在用户明确同意后通过 `habit_followup` 登记具体时间，由原生定时器唤醒，不依赖 heartbeat。协调层每 30 秒对账补齐原生任务；这不是每 30 秒执行模型。已有午夜固定回顾保持原样，本次不额外增加第二个习惯日程。
+
+**接入接口。** `plugin/proactive-features.mjs` 提供 v2 会话端口：`registerFeature`、`scheduleFollowup`、`listFeatureFollowups`、`cancelFeatureFollowup`、`resolveOwner`。模块注册 `checkFollowup`、`checkDelivery`，以及可选的 `isPending` / `defer`。持久化别名将上游 `dsh-habit-coach` 映射到 `habit_coach`。接收会话、用户身份与输入类型由宿主绑定，模型不能指定其他接收人。v2 要求发送前检查；旧独立插件的 v1 端口不会误接入。第一版是内置注册表，新增模块仍需增加配置校验和业务载荷校验，不支持运行时安装任意第三方模块。
+
+**状态与恢复。** 继续使用既有 `proactive_events` 和发送 outbox，新增 `feature_id`、业务请求、调度代数和延后时间；旧记录默认归属 `checkin`，保留原 ID。幂等键绑定模块、会话、授权用户和业务事件，同一键不同参数拒绝。习惯数据库保存计划与约定，协调层保存执行和投递状态；模型轮次完成不等于已发送。重启不取消仍有效的约定或已入队消息，失效原生唤醒不能借新代数重新执行；未知投递结果仍冻结，不自动重发。
+
+**让路、取消和降级。** 用户输入与未入队回访碰撞时延后至少 30 秒，再由调度对账重试，保留原到期时间和有效期。习惯事件的协调层有效期为到期后两小时，模块已有的更短有效期仍生效。若必要生命周期信息暂不可核实，等待复查；普通可选证据读取失败向模型返回未知。暂停习惯、修改计划或卸载模块均阻止旧消息发送；总暂停／关闭覆盖所有模块，恢复不复活已取消事件。改变目标策略不取消习惯约定，改变习惯开关不重建目标日程。所有模块共用微信额度，不各自计算次数。
+
+**工具边界。** 习惯后台轮次仅允许 `habit_context`、`habit_review`、`habit_diagnostics`、只读 `habit_tasks` 与 `notify_user`，不能写入计划、打卡或制造新的用户约定。此轮不继承目标策略的 Apple／行为查询前置条件。普通用户对话保留习惯工具的原授权与写入核验；模块工具仍使用已有 Streaks 适配器。
+
+**启用与数据。** 插件页「习惯辅导」提供「启用内置习惯模块」和「允许习惯主动回访」，两者默认关闭；主动回访还要求总开关开启、接收微信会话匹配。首次切换先停用独立 habit-coach，再启用内置模块并保存应用。默认读取 `$DSH_HOME/habit-coach`（未设置时 `~/.dsh/habit-coach`），支持既有 `DSH_HABIT_COACH_HOME` 或配置 `habit_coach.data_dir` 指向绝对路径；不复制数据库或扩大授权。发现独立插件工具或数据锁冲突时仅停用内置模块，Telos 普通聊天保持可用。已有 owner / native_context 继续校验；没有授权配置时先完成上游本地初始化。模块关闭保留数据但取消待执行回访；正常停止／重启保留回访。
+
+最小配置增量（其他现有设置保持）：
+
+```json
+{
+  "habit_coach": {"enabled": true},
+  "proactive": {"modules": {"habit_coach": {"enabled": true}}}
+}
+```
+
+验证使用隔离数据与模拟模型、微信和 Apple 服务，配合真实 DSH rc.5 Desktop 与打包产物；不向真实微信发测试消息，不读取或修改个人习惯数据。覆盖身份绑定、幂等、模块隔离、暂停、计划版本、异步检查竞态、重启、共享额度、用户输入让路及独立插件冲突。下述 policy.1 章节记录旧设计；其中“一个策略”在本版指每个后台轮次仅一个策略，目标策略选择器仍只影响 `checkin`。
+
+### 本地验证（2026-11-20）
+
+- JavaScript：277 项通过；1 项上游旧版 ScheduleRuntime 夹具因未提供对应运行时跳过。新版实际调度另由真实 rc.5 宿主测试覆盖。
+- Python：主动消息、观察策略、发送队列、微信额度、桌面设置与定时任务回归完成。最终包的 14 项模块／CLI／Desktop／升级／会话隔离测试通过，另有 1 项真实独立 habit-coach 共存及冲突测试通过。
+- 安装包清单 216 个文件哈希一致，发布 JavaScript 与最终源码一致；Apple 助手二进制与 0.6.2-experimental.2 完全相同。
+- 未验证真实模型的辅导表达质量、真实微信到达情况或个人 Streaks 快捷指令；上述测试均使用隔离服务和数据。未安装到日常 DSH，未公开发布。
 
 ## 单策略模块版（policy.1）
 

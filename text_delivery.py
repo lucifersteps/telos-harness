@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import inspect
 import logging
 
 from telos.adapters.delivery import split_reply_bubbles, split_text_by_length, delivery_log_context
@@ -43,8 +44,10 @@ async def send_reply_parts(business, session, key, reply, adapter, ref, protecte
             return False
         parts = json.loads(encoded)
         while index < len(parts):
-            if before_part is not None and not before_part():
-                return False
+            if before_part is not None:
+                allowed=before_part()
+                if inspect.isawaitable(allowed):allowed=await allowed
+                if not allowed:return False
             with business.db() as db:
                 db.execute("UPDATE text_outbox SET state='sending' WHERE key=?", (key,))
             client_id = 'telos-text-' + hashlib.sha256(f'{session}\0{key}\0{index}\0{digest}'.encode()).hexdigest()[:32]

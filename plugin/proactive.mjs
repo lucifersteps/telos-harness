@@ -1,4 +1,5 @@
 // Policy/intent storage belongs to Python; timers, inbox and model turns to DSH.
+import {createFeatures} from './proactive-features.mjs';
 import {post} from './bridge.mjs';
 import {proactiveContextView,proactiveInput,stableContext} from './runtime-context.mjs';
 import {mountProactiveQueue} from './proactive-queue.mjs';
@@ -14,6 +15,7 @@ export function scheduleId(message) {
 }
 export function createProactive(ctx,service,getSchedule) {
   let serial=Promise.resolve(),closed=false;
+  const features=createFeatures(service,()=>reconcile());
   const request=(path,data)=>post(service,'/proactive/'+path,data,AbortSignal.timeout(15000));
   async function resolve(session,message) {
     const taskId=scheduleId(message);if(!taskId)return null;
@@ -22,13 +24,15 @@ export function createProactive(ctx,service,getSchedule) {
     // Native create can durably succeed before its local acknowledgement is saved.
     const task=(await getSchedule().catalog()).find(r=>r.id===taskId&&r.sessionId===session);
     if(!task?.prompt?.startsWith(PROACTIVE_PREFIX))return null;
-    const eventId=task.prompt.slice(PROACTIVE_PREFIX.length).trim();
-    await request('bind',{session,event_id:eventId,task_id:taskId});
-    return (await request('lookup',{session,task_id:taskId})).event;
+    const [eventId,generationText='0']=task.prompt.slice(PROACTIVE_PREFIX.length).trim().split('/');
+    const generation=Number(generationText);if(!Number.isSafeInteger(generation)||generation<0)throw Error('Invalid proactive generation');
+    await request('bind',{session,event_id:eventId,task_id:taskId,generation});
+    return (await request('lookup',{session,task_id:taskId})).event??{feature_id:'obsolete',id:eventId};
   }
   async function admit(session,message) {
     const event=await resolve(session,message);
     if(!event)return true;
+    if(!await features.check(event,message.id))return false;
     return (await request('admit',{session,event_id:event.id,task_id:event.task_id,input_id:message.id})).allowed;
   }
   const reconcile=()=>{
@@ -43,7 +47,8 @@ export function createProactive(ctx,service,getSchedule) {
       }
       for(const event of events) {
         if(closed)return;
-        const prompt=PROACTIVE_PREFIX+event.id;
+        if(event.feature_id&&event.feature_id!=='checkin'&&!features.has(event.feature_id))continue;
+        const prompt=PROACTIVE_PREFIX+event.id+(event.dispatch_generation?'/'+event.dispatch_generation:'');
         let record=records.find(r=>r.sessionId===event.session&&r.prompt===prompt);
         if(event.task_id&&!record){await request('cancel-missing',{session:event.session,event_id:event.id});continue;}
         if(!record) {
@@ -57,14 +62,14 @@ export function createProactive(ctx,service,getSchedule) {
           }
           records.push(record);
         }
-        await request('bind',{session:event.session,event_id:event.id,task_id:record.id});
+        await request('bind',{session:event.session,event_id:event.id,task_id:record.id,generation:event.dispatch_generation??0});
       }
     });
     serial=task.catch(error=>console.error('Telos proactive reconciliation: '+error.message));
     return task;
   };
   return {
-    resolve,admit,reconcile,
+    features,resolve,admit,reconcile,
     async start(){await reconcile();const timer=setInterval(()=>void reconcile().catch(()=>{}),30000);timer.unref();ctx.effect(()=>()=>{closed=true;clearInterval(timer);});},
     async assertEditable(session,id){
       const {event}=await request('lookup',{session,task_id:id});
@@ -100,11 +105,12 @@ export function createProactive(ctx,service,getSchedule) {
       let active=null,inputs=[],human=false,contextSection,checkTime;
       const policy=createPolicySlot();
       agent.ctx.on('agent/inbox/claimed',({message})=>{
+        features.observeInputs(agent,[message]);
         inputs.push(message);
         if(message.source?.kind==='user'){human=true;policy.reset();}
       });
       agent.ctx.on('session/event',(session,event)=>{
-        if(session===agent.session&&event.type==='turn/end'){active=null;inputs=[];human=false;policy.reset();}
+        if(session===agent.session&&event.type==='turn/end'){active=null;agent.__telosFeature=null;features.clearTurn(agent);inputs=[];human=false;policy.reset();}
       });
       scope.on('system-prompt/assemble',async(assembly,_context,next)=>{
         contextSection={name:'telos:proactive-context',order:0,text:'',required:true,interpolate:false};
@@ -123,11 +129,13 @@ Proactive checks are read-only except for notify_user and scheduling a later che
       tool('notify_user','Submit ONE notification for the current proactive check after satisfying the active policy. When observation is supplied, it is sent as a separate first bubble, followed by message. assessment is policy metadata, never sent. Recipient and event are host-bound. queued means accepted, not delivered.',
         {message:{type:'string',minLength:1,maxLength:4000},observation:{type:'string',minLength:1,maxLength:1000,description:'Factual body covering the ENTIRE trusted observation_window, including earlier days. Host adds the exact range header. Use activity_evidence titles to describe identifiable activities; generic/absent titles allow only app-level claims. No advice, diagnosis, app rankings or inferred achievements. Required when policy.context.observation_enabled=true.'},assessment:{type:'string',maxLength:100,description:'Exact machine-readable classification label required by the active policy, if any. Return the label alone: no explanation, colon, punctuation, or appended reasoning. Allowed labels are specified in the current policy instructions.'}},['message'],async(args,exec)=>{
           if(!active||human)throw new Error('notify_user is available only in an active proactive turn.');
+          if(!await features.check(active,active.input_id,true))throw Error('所属模块的回访已失效。');
           policy.beforeNotify(args);
           return request('notify',{session:agent.session.id,event_id:active.id,input_id:active.input_id,message:args.message,...(args.observation!==undefined?{observation:args.observation}:{})});
         });
       tool('schedule_next_check','Register one future proactive check for this chat. Use the configured timezone explicitly. The reason is read at that time; fresh context is queried then. No minimum spacing or merging with heartbeat.',
         {at:{type:'string'},reason:{type:'string',minLength:1,maxLength:4000}},['at','reason'],async(args,exec)=>{
+          if(active?.feature_id&&active.feature_id!=='checkin')throw Error('请通过所属模块安排回访；本次机器输入不能建立新的用户约定。');
           if(!active&&!human)throw new Error('A human request or proactive turn is required.');
           const value=await request('followup',{session:agent.session.id,call_id:exec.callId,...(active?{event_id:active.id,input_id:active.input_id}:{}),...args});
           await reconcile();return value;
@@ -140,6 +148,10 @@ Proactive checks are read-only except for notify_user and scheduling a later che
       // A policy's permission never exceeds the host's read-only ceiling.
       scope.tools.guard(exec=>{
         if(!active||human)return;
+        if(active.feature_id==='habit_coach'){
+          if(['notify_user','habit_context','habit_review','habit_diagnostics'].includes(exec.name)||exec.name==='habit_tasks'&&['list','status','notes'].includes(exec.arguments?.action))return;
+          return '习惯回访仅允许只读习惯查询与 notify_user。';
+        }
         if(allowsProactiveRead(exec,policy))return;
         return '主动检查仅允许只读查询、notify_user 和 schedule_next_check。';
       });
@@ -155,10 +167,16 @@ Proactive checks are read-only except for notify_user and scheduling a later che
           const event=await resolve(agent.session.id,message);
           if(event&&!human&&!await admit(agent.session.id,message))throw new Error('主动检查已取消、暂停或过期。');
         }
+        if(human)for(const message of inputs){
+          const event=await resolve(agent.session.id,message);
+          if(event?.feature_id&&event.feature_id!=='checkin'&&event.feature_id!=='obsolete')await features.defer(event);
+        }
         const context=await request('context',{session:agent.session.id,inputs:inputs.map(m=>m.id),human});
         if(!human&&context.events.length>1)throw new Error('Multiple proactive inputs in one turn; refusing ambiguous notification ownership.');
         if(active?.id!==context.events[0]?.id)checkTime=context.now;
         active=context.events[0]??null;
+        agent.__telosFeature=active?.feature_id??null;
+        if(active?.feature_id==='habit_coach'&&!active.budget_notice)context.policy={id:'habit_coach',enabled:true,context:{request:active.feature_request}};
         await policy.bind(human?null:active,context.policy,name=>!!scope.tools.get(name,agent));
         if(contextSection)contextSection.text=active?stableContext({proactive:{...proactiveContextView(context),check_time:checkTime,policy:policy.view()}}):human?stableContext({proactive_settings:context.settings}):'';
         return active;

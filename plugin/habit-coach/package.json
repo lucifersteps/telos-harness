@@ -1,0 +1,45 @@
+{
+  "name": "dsh-habit-coach",
+  "version": "0.2.0-rc.17",
+  "description": "Local habit coaching for Telos and Streaks, with durable plans and verified recording.",
+  "type": "module",
+  "main": "./plugin/index.mjs",
+  "exports": {
+    ".": "./plugin/index.mjs"
+  },
+  "bin": {
+    "dsh-habit-coach": "./scripts/cli.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.13",
+    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-skill-filesystem": ">=0.2.1-rc.2 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.3.0-0"
+  },
+  "files": [
+    "plugin",
+    "core",
+    "storage",
+    "adapters",
+    "skills",
+    "scripts",
+    "integrations",
+    "shortcuts",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "pack": "node scripts/package.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

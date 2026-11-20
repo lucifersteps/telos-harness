@@ -1,6 +1,7 @@
 """Authenticated proactive endpoints sharing Telos's existing durable outbox."""
 import asyncio
 import json
+import aiohttp
 from datetime import datetime
 
 from proactive import ProactiveStore, prompt
@@ -47,6 +48,15 @@ class ProactiveChannel:
         self.proactive.sync()
 
     async def proactive_route(self, path, data):
+        if path == '/proactive/module-status':
+            with self.proactive.db() as db:db.execute('INSERT OR REPLACE INTO proactive_module_status VALUES(?,?)',(data['feature_id'],json.dumps(data['status'])))
+            return {}
+        if path == '/proactive/feature-defer':
+            return self.proactive.feature_defer(data['feature_id'],data['event_id'],data.get('reason','用户消息优先，回访稍后执行'))
+        if path == '/proactive/feature-list':
+            return {'events':self.proactive.feature_list(data['feature_id'])}
+        if path == '/proactive/feature-cancel':
+            return self.proactive.feature_cancel(data['feature_id'],data['event_id'])
         if path == '/proactive/plan':
             events = self.proactive.plan()
             allowed = []
@@ -59,6 +69,8 @@ class ProactiveChannel:
                 obsolete=[dict(r) for r in db.execute("SELECT session,task_id FROM proactive_events WHERE task_id IS NOT NULL AND state NOT IN ('planned','running','queued')")]
             return {'events': allowed, 'obsolete': obsolete}
         session = data['session']; self.known_ref(session)
+        if path == '/proactive/feature-schedule':
+            return {'event':self.proactive.feature_schedule(session,data['request'])}
         if path == '/proactive/lookup':
             with self.proactive.db() as db:
                 row=db.execute('SELECT * FROM proactive_events WHERE session=? AND task_id=?',(session,data['task_id'])).fetchone()
@@ -67,7 +79,7 @@ class ProactiveChannel:
             self.proactive.event(data['event_id'],session)
             self.proactive.mark(data['event_id'],'cancelled','原生调度任务已删除');return {}
         if path == '/proactive/bind':
-            self.proactive.bind_task(data['event_id'], session, data['task_id']); return {}
+            self.proactive.bind_task(data['event_id'], session, data['task_id'],data.get('generation',0)); return {}
         if path == '/proactive/admit':
             result=self.proactive.admit(data['event_id'], session, data['task_id'], data['input_id'])
             if result['allowed']:
@@ -112,7 +124,7 @@ class ProactiveChannel:
         policy=config['policy']
         async with self.delivery_locks.setdefault(session, asyncio.Lock()):
             event = self.proactive.event(event_id, session)
-            if event['input_id'] != input_id or not self.proactive.eligible(event):
+            if event['input_id'] != input_id or not self.proactive.eligible(event) or not await self.feature_delivery_allowed(event):
                 raise ValueError('检查已取消、暂停、过期或不属于本轮。')
             with self.business.db() as db:
                 previous = db.execute('SELECT key FROM schedule_outbox WHERE proactive_id=?', (event_id,)).fetchone()
@@ -129,9 +141,11 @@ class ProactiveChannel:
                     recent=[r[0] for r in db.execute("SELECT message FROM proactive_events WHERE session=? AND detail LIKE ? AND state='sent' ORDER BY sent_at DESC LIMIT 3",(session,NOTICE_PREFIX+'%'))]
                 if any(message.strip()==text.strip() for text in recent if text):
                     raise ValueError('这段收尾提醒近期已经发过了，请结合当前对话换一种自然表达。')
-            elif policy['enabled'] and policy['id']=='goal_execution' and policy['configs']['goal_execution']['observation_enabled'] and observation is None:
+            elif event['feature_id']=='checkin' and policy['enabled'] and policy['id']=='goal_execution' and policy['configs']['goal_execution']['observation_enabled'] and observation is None:
                 raise ValueError('本策略要求单独的行为观察 observation。')
             with self.business.db() as db:
+                if observation is not None and event['feature_id']!='checkin':
+                    raise ValueError('此模块不支持独立行为观察。')
                 if observation is not None:
                     context = self.proactive.context(session, [input_id])
                     window = next(e['observation_window'] for e in context['events'] if e['id'] == event_id)
@@ -156,9 +170,21 @@ class ProactiveChannel:
             if event['state'] == 'running':
                 if not success:
                     self.proactive.mark(event['id'], 'failed', 'Agent 执行未正常完成')
-                elif event['kind'] == 'fixed':
-                    self.proactive.mark(event['id'], 'failed', '固定提醒未调用 notify_user')
+                elif event.get('notification_required',False):
+                    self.proactive.mark(event['id'], 'failed', '必发主动任务未调用 notify_user')
                 else:
                     self.proactive.mark(event['id'], 'quiet', 'Agent 本次未提交通知')
         # Explicit notify_user is the only proactive delivery path, including replay.
         return True
+
+    async def feature_delivery_allowed(self, event):
+        if event.get('feature_id','checkin')=='checkin':return True
+        if not self.ready.done():return False
+        try:
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as client:
+                async with client.post(self.ready.result()+'/proactive-check',headers={'Authorization':'Bearer '+self.token},json={'event':event}) as response:
+                    response.raise_for_status()
+                    return (await response.json()).get('allowed') is True
+        except Exception:
+            # Temporary module failures retain the queued receipt for bounded-by-expiry recovery.
+            return False

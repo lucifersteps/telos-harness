@@ -8,3 +8,5 @@ Telos original code is licensed under MIT (LICENSE). Dependencies retain their o
 - DSH and its speech model are provided by the user's host installation. Telos does not redistribute the DSH application or speech model.
 
 The obsolete standalone Web UI build is removed from the current tree. Notices for dependencies of that historical UI are retained in `licenses/legacy-web/`. These notices concern Git history, not the current plugin or installer. The current DSH plugin UI source is `plugin/client.js`.
+
+- `plugin/habit-coach/`: DSH Habit Coach 0.2.0-rc.17 (MIT), embedded from the local source distribution. Its LICENSE is retained. Telos adds coordinator integration, delivery checks and runtime lifecycle handling; upstream business and Streaks regression tests are retained in source.

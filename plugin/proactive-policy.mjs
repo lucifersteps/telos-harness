@@ -1,5 +1,5 @@
 // One active policy per scoped Agent. No timers, recipients or delivery access.
-const loaders={goal_execution:()=>import('./proactive-policies/goal-execution/index.mjs'),basic:()=>import('./proactive-policies/basic.mjs')};
+const loaders={habit_coach:()=>import('./proactive-policies/habit-coach.mjs'),goal_execution:()=>import('./proactive-policies/goal-execution/index.mjs'),basic:()=>import('./proactive-policies/basic.mjs')};
 export function createPolicySlot(options={}) {
   let key=null,module=null,instance=null,bound=null,view=null,generation=0;
   const clear=()=>{instance?.reset();key=null;module=null;instance=null;bound=null;view=null;};

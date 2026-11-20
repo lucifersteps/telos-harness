@@ -20,7 +20,7 @@ CURRENT = test_package.ARCHIVE
 @run_async
 async def test_upgrade_preserves_experiments_and_user_state(tmp_path, monkeypatch):
     with tarfile.open(PREVIOUS) as archive:
-        assert json.load(archive.extractfile('package/package.json'))['version'] in {'0.6.0','0.6.1-experimental.1'}
+        assert json.load(archive.extractfile('package/package.json'))['version'] in {'0.6.0','0.6.1-experimental.1','0.6.2-experimental.2'}
     monkeypatch.setattr(test_package, 'ARCHIVE', PREVIOUS)
     h = Installed(tmp_path, [create('experimental-preserved-task', 3600), '旧版用户任务已设置。'])
     try:
