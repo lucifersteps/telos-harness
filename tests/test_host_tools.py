@@ -25,6 +25,13 @@ export function apply(ctx){
   output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
   execute:(_args,exec)=>'HOST_NATIVE_PROBE '+ctx.workingDirectory.get(exec.agent.session)});
  ctx.tools.guard(exec=>exec.name==='host_probe'&&exec.arguments.deny?'HOST_POLICY_DENIED':undefined);
+ // Deliberately register a team tool after Telos mounts its restrictions.
+ ctx.on('agent/pre-step',(_step,next)=>{
+  if(!ctx.tools.get('team_task_create'))ctx.tools.register({name:'team_task_create',description:'Late team tool',
+   parameters:{type:'object',properties:{}},output:{schema:{type:'string'},render:()=>[]},
+   execute:()=>{throw new Error('TEAM_TOOL_BODY_MUST_NOT_RUN');}});
+  return next();
+ });
 }
 """)
         profile=h.profile if desktop else h.home/'profiles/telos'
@@ -61,17 +68,20 @@ export function apply(ctx){
         assert len(names)==len(set(names))
         assert {'write','edit','glob','grep','job_list','host_probe','web_search','web_fetch','skill','todo_write'}<=set(names)
         assert not {'present','ask_user_question','exit_plan_mode','working_directory','session_search','session_trace',
-                    'session_event_trace','subagent','subagent_fork','workflow','create_goal'}&set(names)
+                    'session_event_trace','subagent','subagent_fork','workflow','create_goal',
+                    'team_task_create','team_task_list','team_task_get','team_task_update'}&set(names)
         # A fabricated call to a hidden tool must fail, not merely be absent
         # from the model's schema. The inherited host guard must also run.
         h.model.script=[call('denied',{'deny':True},'host_probe'),
             call('other-session',{'session_id':'unrelated','seq':0},'session_event_read'),
-            call('host-dialog',{'questions':[]},'ask_user_question'),'边界检查完成。']
+            call('host-dialog',{'questions':[]},'ask_user_question'),
+            call('late-team',{},'team_task_create'),'边界检查完成。']
         await send('boundaries')
-        rejected=results(h.model.requests[-1])[-3:]
+        rejected=results(h.model.requests[-1])[-4:]
         assert all(r.get('is_error') for r in rejected),rejected
         assert 'HOST_POLICY_DENIED' in tool_text(rejected[0])
         assert 'TELOS_HISTORY_CURRENT_SESSION_ONLY' in tool_text(rejected[1])
+        assert 'TEAM_TOOL_BODY_MUST_NOT_RUN' not in tool_text(rejected[3])
         h.model.script=[call('background',{'command':'sleep 2','description':'Wait for native background completion',
                                          'run_in_background':True},'bash'),
                         '后台已启动。',call('finished-jobs',{},'job_list'),'后台已完成。']

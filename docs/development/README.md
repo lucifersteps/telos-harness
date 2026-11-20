@@ -73,3 +73,5 @@ Apple 扩展能力的验证入口：`tests/business_tests/test_extended_apple.py
 主动消息开发方案与配置说明见 [proactive.md](proactive.md)：30 分钟 heartbeat、可选固定提醒、Agent 登记后续检查，以及显式通知与静默输出的边界。
 
 实验版健康接收端回归可设置 `TELOS_TEST_HEALTH_ROOT` 指向已有接收端源码目录；测试只复用源码和启动脚本，在临时目录写入模拟健康数据，不读取生产数据库或令牌。未提供源码时相关测试明确跳过。
+
+- [DSH 0.2.2-rc.5 适配验证](dsh-0.2.2-rc.5-validation.md)：本机升级、Office 接口、工具限制与实验版回归。

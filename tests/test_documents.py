@@ -171,3 +171,49 @@ async def test_desktop_document(tmp_path,suffix):
         assert_inspected(d.model.requests[-1],suffix)
         assert d.services.downloads==['document'] and not list((root/'media').iterdir())
     finally:await d.close()
+
+
+@pytest.mark.skipif(DESKTOP is None or not ARCHIVE.exists(),reason='Requires Desktop and built archive')
+@pytest.mark.parametrize('saved_legacy_preset',[False,True])
+@run_async
+async def test_desktop_native_office_operations(tmp_path,saved_legacy_preset):
+    d=Desktop(tmp_path)
+    if d.env['DSH_CLIENT_VERSION'] in {'0.2.1-rc.2','0.2.1-rc.3','0.2.2-rc.1'}:
+        pytest.skip('Native Office operations require the newer host')
+    if saved_legacy_preset:
+        # A saved minimal preset has no Office tools; also exercise the skills
+        # fallback instead of relying on Desktop's global Office registration.
+        patch=d.profile/'cordis.patch.yml';rows=json.loads(patch.read_text())
+        rows.extend([{'id':'skill-office','disabled':True},
+            {'id':'preset-standard','config':{'id':'standard','plugins':[
+                {'id':'tool-skill','name':'@deepseek-ai/dsh-tool-skill'},
+                {'id':'tool-fs','name':'@deepseek-ai/dsh-tool-fs'}]}}])
+        patch.write_text(json.dumps(rows))
+    observed={}
+    def convert(request):
+        names=[t['name'] for t in request['tools']]
+        assert names.count('office_convert')==1
+        observed['path']=attachment(request)['path']
+        return call('convert',{'input':observed['path'],'format':'pdf'},'office_convert')
+    def capture(request):
+        result=results(request)[-1]
+        assert not result.get('is_error'),tool_text(result)
+        rendered=tool_text(result)
+        assert rendered.startswith('Converted ') and ' to pdf (' in rendered,rendered
+        observed['file']=rendered.split('\n',1)[0].split('): ',1)[1]
+        return '转换完成。'
+    d.model.script=[call('skill',{'name':'office-docx'},'skill'),convert,capture]
+    try:
+        await d.start();await d.action('save',tools={'apple':False,'maps':False})
+        root=d.home/'telos';config=read_config(root)
+        config['wechat'].update(base_url=d.services.url,cdn_base_url=d.services.url);write_config(root,config)
+        await d.action('login');await d.action('start')
+        source=FIXTURES/'meeting.docx';original=source.read_bytes()
+        item=asset(d,original,4,'office-convert',name=source.name)
+        push_media(d,'office-convert',[item,text('把附件转换为 PDF')])
+        await d.wait(lambda:len(d.services.sent)>0,timeout=90)
+        assert 'file' in observed,observed
+        assert Path(observed['file']).read_bytes().startswith(b'%PDF-')
+        assert Path(observed['path']).read_bytes()==original
+        assert not d.services.apple.writes
+    finally:await d.close()

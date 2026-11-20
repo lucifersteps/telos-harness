@@ -9,6 +9,7 @@ const HOST_ONLY=new Set([
   // current-chat history policy, write receipts or WeChat delivery lifecycle.
   'subagent','subagent_fork','list_agents','list_subagent_models',
   'send_message','interrupt_agent','workflow',
+  'team_task_create','team_task_list','team_task_get','team_task_update',
   // Native autonomous continuations have no WeChat receipt delivery yet.
   'create_goal','get_goal','update_goal',
 ]);
@@ -18,9 +19,18 @@ export async function mountHostTools(scope,agent) {
   if(presets)await presets.mount(scope,'standard');
   // Restrict only channel-incompatible inherited tools, rather than allowing
   // an explicit list. Host additions become available without editing Telos.
-  const denied=[...HOST_ONLY].filter(name=>scope.tools.get(name,agent));
-  if(denied.length)scope.tools.restrict({deny:denied});
-  for(const name of ['tool:goal','tool:session-query'])
+  // Older hosts reject names that have not registered yet. Add restrictions
+  // as tools appear; record them before restrict() emits tools/change again.
+  const blocked=new Set();
+  const restrict=()=>{
+    const deny=[...HOST_ONLY].filter(name=>!blocked.has(name)&&scope.tools.get(name,agent));
+    if(!deny.length)return;
+    for(const name of deny)blocked.add(name);
+    scope.tools.restrict({deny});
+  };
+  scope.on('tools/change',restrict);
+  restrict();
+  for(const name of ['tool:goal','tool:session-query','team:policy'])
     scope.systemPrompt.section({name,order:0,text:'',interpolate:false});
   // Also fail closed if a disabled family is registered later by the host.
   scope.tools.guard(exec=>HOST_ONLY.has(exec.name)?'This tool requires a host conversation; use the current WeChat conversation instead.':undefined);
