@@ -34,7 +34,8 @@ test('unmodified Telos inherits standalone habit tools through real DSH without 
   const temporary=await mkdtemp(join(tmpdir(),'habit-native-host-'));
   const dataDir=join(temporary,'data'),workspace=join(temporary,'authorized-workspace');
   const owner_key='telos:'+'a'.repeat(64);
-  const options={dataDir,owner_key,native_context:{workspace_paths:[workspace]}};
+  let live;
+  const options={dataDir,owner_key,native_context:{workspace_paths:[workspace]},onReady:value=>{live=value;}};
   const ctx=new Context(),fibers=[],scopes=[];
   const add=async(plugin,config)=>{const fiber=ctx.plugin(plugin,config);fibers.push(fiber);await fiber;return fiber;};
   t.after(async()=>{
@@ -155,6 +156,13 @@ await add(Skills);
   const blocked=value(await execute(agent,'habit_streaks',{action:'create',habit_id:gym.habit.habit_id,name:'健身',schedule:{kind:'weekly_times',count:2}}));
   assert.equal(blocked.app_updated,false);assert.equal(blocked.local_saved,true);
   assert.equal(dispatches,1);
+  // Actual rc.5 tool-schema execution for unbound Streaks history; synthetic export only.
+  live.service.management={config:{shortcuts:{inspect:{protocol:'streaks-backup-v2'}}},capabilities:()=>({inspect:true}),
+    run:async action=>{assert.equal(action,'inspect');return {app:'11.5.3.26189',version:2,tasks:[{id:'aaaaaaaa-2222-4444-8888-123456781234',t:'unbound task',st:'N',log:[{d:20261119,t:2}]}]};}};
+  input(agent,'read-app-history');
+  const history=value(await execute(agent,'habit_tasks',{action:'history',start:'2026-11-19',end:'2026-11-19'}));
+  assert.equal(history.records[0].status,'complete');assert.equal(history.app_updated,false);
+  assert.equal((await execute(outsider,'habit_tasks',{action:'history'})).isError,true);
   await plugin.dispose();
   assert.equal(ctx.tools.schemas(agent).some(tool=>tool.name.startsWith('habit_')),false);
   assert.deepEqual(value(await execute(agent,'host_probe')),{preserved:true});

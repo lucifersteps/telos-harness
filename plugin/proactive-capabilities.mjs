@@ -6,6 +6,6 @@ export function allowsProactiveRead(exec,policy) {
  if(exec.name==='personalPlan')return ['query','detail'].includes(exec.arguments?.action);
  if(exec.name==='user_memory')return exec.arguments?.action==='read';
  if(exec.name==='habit_context'||exec.name==='habit_tasks')
-   return (exec.name==='habit_context'||['list','status'].includes(exec.arguments?.action))&&policy.allowsRestrictedRead(exec.name,exec.arguments);
+   return (exec.name==='habit_context'||['list','status','history'].includes(exec.arguments?.action))&&policy.allowsRestrictedRead(exec.name,exec.arguments);
  return /^mcp__.*__(health_activity_history|health_detail|heartbeat|get_summary|get_data_status)$/.test(exec.name);
 }

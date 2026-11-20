@@ -34,7 +34,8 @@ export class HabitService {
   }
   context(owner,{habit_id}={}) {
     requireSource(owner);
-    const task_actions={available:this.management?.config?.shortcuts?.inspect?.protocol==='streaks-backup-v2'&&this.management.capabilities().inspect===true,completion_mode:'one_increment',task_types:'ordinary_positive_counter',requires_coaching_binding:false,supports_multiple_segments:true,creation_schedule_limits_do_not_apply:true,additional_occurrence_requires_explicit_report:true};
+    const taskActionsAvailable=this.management?.config?.shortcuts?.inspect?.protocol==='streaks-backup-v2'&&this.management.capabilities().inspect===true;
+    const task_actions={available:taskActionsAvailable,history:taskActionsAvailable,history_tool:'habit_tasks',history_requires_coaching_binding:false,completion_mode:'one_increment',task_types:'ordinary_positive_counter',requires_coaching_binding:false,supports_multiple_segments:true,creation_schedule_limits_do_not_apply:true,additional_occurrence_requires_explicit_report:true};
     const habits=this.repository.listHabits(owner.owner_key).map(h=>({habit_id:h.habit_id,name:h.name,lifecycle:h.lifecycle,requested_schedule:h.requested_schedule??null,streaks_task_id:h.management_binding?.task_id??h.provider_binding?.target?.task_id??null}));
     const habit=habit_id?this.repository.getHabit(owner.owner_key,habit_id):this.repository.current(owner.owner_key);
     if(!habit) return {habit:null,habits,task_actions,selection_required:habits.length>1,onboarding:habits.length?{stage:'select_habit',next_action:'select_habit',next_question:'这次要继续哪一个习惯？',can_coach_without_streaks:true}:onboardingContext(),management_capabilities:this.management?.capabilities()??{inspect:false,create:false,update:false,delete:false},next_step:habits.length?'根据用户名称和上下文选择 habit_id；不能猜测目标。新增习惯使用 habit_setup(action=create)。':'询问用户希望改善的日常和在意的理由；用户参与后再保存计划。'};
@@ -227,6 +228,7 @@ export class HabitService {
       catch(e) {error=String(e?.message??e);}
     } else error='HISTORY_CAPABILITY_NOT_VERIFIED';
     return {habit_id:habit.habit_id,range:{start:from,end:until},observations,observed_at:new Date(this.now()).toISOString(),source:'Streaks',error,
+      ...(error==='HISTORY_CAPABILITY_NOT_VERIFIED'?{history_query:{tool:'habit_tasks',arguments:{action:'history',start:from,end:until,...(habit.management_binding?.task_id?{task_id:habit.management_binding.task_id}:{})},note:'App历史通过通用只读导出查询，无需绑定辅导计划；未绑定时不把所有任务的历史归给当前辅导计划。'}}:{}),
       user_reports:this.repository.events(owner.owner_key,habit.habit_id,12).filter(e=>e.kind==='user_report'),
       method:METHODS.find(m=>m.focus==='review'),
       note:'App未记录、读取失败或iCloud尚未同步，不等于用户没有行动。跳过、部分完成和完成是不同状态；连续天数不直接证明每日行为。先让用户决定维持、微调或暂停。'};

@@ -1,3 +1,4 @@
+import {backupHistory,historyRange} from '../adapters/streaks/history.mjs';
 import {createHash} from 'node:crypto';
 import {inventory,callAction,resolveLabel,SHORTCUT} from '../adapters/streaks/actions.mjs';
 import {noteActions} from './note-actions.mjs';
@@ -13,11 +14,22 @@ export async function taskActions(service,owner,args,invoke=callAction){
   if(args.additional_completion!==undefined&&(action!=='complete'||typeof args.additional_completion!=='boolean'))throw Error('INVALID_ADDITIONAL_COMPLETION');
   if(writes.has(action)&&(typeof owner.source_event_id!=='string'||!owner.source_event_id))throw Error('SOURCE_EVENT_REQUIRED');
   repo.assertOwner(owner.owner_key);
-  if(!['list','status','notes',...writes].includes(action))throw Error('UNKNOWN_TASK_ACTION');
+  if(!['list','status','history','notes',...writes].includes(action))throw Error('UNKNOWN_TASK_ACTION');
   if(writes.has(action)&&!['user','human'].includes(owner.input_kind))throw Error('HUMAN_INPUT_REQUIRED');
   if(adapter?.config?.shortcuts?.inspect?.protocol!=='streaks-backup-v2'||!adapter.capabilities().inspect)return fail('STREAKS_EXPORT_REQUIRED');
   const content=args.content;
   if(action==='append_note'?(typeof content!=='string'||!content.trim()||content.length>4000):content!==undefined)throw Error('INVALID_NOTE_CONTENT');
+  const historyFields=['start','end','limit','offset'];
+  if(action!=='history'&&historyFields.some(k=>args[k]!==undefined))throw Error('HISTORY_ARGUMENTS_REQUIRE_HISTORY_ACTION');
+  if(action==='history'){
+    if(args.day!==undefined)throw Error('HISTORY_USES_START_END_NOT_DAY');
+    const cfg=adapter.config.native_completion;
+    const timezone=cfg?.timezone??service.timezone,day_start=cfg?.day_start??service.day_start;
+    const today=habitDay(service.now(),timezone,day_start);
+    historyRange(args,today); // Reject invalid ranges before invoking any shortcut.
+    const backup=await adapter.run('inspect',{}, {signal});
+    return backupHistory(backup,args,{today,timezone,day_start,observed_at:new Date(service.now()).toISOString()});
+  }
   const getBackup=()=>adapter.run('inspect',{}, {signal});
   const getTasks=async()=>inventory(await getBackup());
   const tasks=await getTasks();

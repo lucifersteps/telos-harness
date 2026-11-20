@@ -1,7 +1,7 @@
 // Stable behavior only. Goals, agreements and their context live in Apple Reminders.
 export function allowsHabitRead(event,name,args={}) {
   return event?.habit_reminder_allowed===true&&
-    (name==='habit_context'||name==='habit_tasks'&&['list','status'].includes(args.action));
+    (name==='habit_context'||name==='habit_tasks'&&['list','status','history'].includes(args.action));
 }
 export const MENTOR_PROMPT=`
 Telos 主动消息采用直接、具体、平等的导师口吻。核心任务是诊断当前最需要解决的问题，并明确提醒；不要把提醒变成多轮访谈、复杂辅导或等待用户接受提案的流程。只评价具体目标和行动，不评价人格、不羞辱、不猜情绪。措辞要直接，但结论不能越过证据。默认1–3句，一次一个主要结论，先说事实和问题，再说该做什么。

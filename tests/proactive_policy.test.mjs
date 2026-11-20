@@ -28,10 +28,12 @@ test('enabled policy retains prerequisites and labels; disabling removes both wi
 test('switching to basic clears prompts, in-flight evidence and restricted permissions',async()=>{
  const slot=createPolicySlot({now:()=>now});await slot.bind({...event,habit_reminder_allowed:true},goal);
  assert.equal(allowsProactiveRead({name:'habit_tasks',arguments:{action:'list'}},slot),true);
+ assert.equal(allowsProactiveRead({name:'habit_tasks',arguments:{action:'history'}},slot),true);
  let finish;const pending=slot.execute('activity_history',{start:'2026-11-06T11:00:00+08:00',end:'2026-11-06T12:00:00+08:00'},exec,()=>new Promise(resolve=>finish=resolve));
  await slot.bind(event,basic);finish({status:'ok'});await pending;
  assert.doesNotMatch(slot.view().instructions,/plan_missing|TELOS_ACTIVITY_REQUIRED/);slot.beforeNotify({});
  assert.equal(allowsProactiveRead({name:'habit_tasks',arguments:{action:'list'}},slot),false);
+ assert.equal(allowsProactiveRead({name:'habit_tasks',arguments:{action:'history'}},slot),false);
  await slot.bind(event,goal);assert.throws(()=>slot.beforeNotify({assessment:'on_track'}),/TELOS_ACTIVITY_REQUIRED/);
 });
 test('policy cannot lift unattended-write restrictions; absent capabilities only allow unknown',async()=>{

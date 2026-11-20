@@ -149,7 +149,7 @@ Proactive checks are read-only except for notify_user and scheduling a later che
       scope.tools.guard(exec=>{
         if(!active||human)return;
         if(active.feature_id==='habit_coach'){
-          if(['notify_user','habit_context','habit_review','habit_diagnostics'].includes(exec.name)||exec.name==='habit_tasks'&&['list','status','notes'].includes(exec.arguments?.action))return;
+          if(['notify_user','habit_context','habit_review','habit_diagnostics'].includes(exec.name)||exec.name==='habit_tasks'&&['list','status','history','notes'].includes(exec.arguments?.action))return;
           return '习惯回访仅允许只读习惯查询与 notify_user。';
         }
         if(allowsProactiveRead(exec,policy))return;

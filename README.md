@@ -2,7 +2,7 @@
 
 **当前分支：codex/modular-proactive（实验功能开发）。** 在 [main 核心版](https://github.com/lucifersteps/telos-harness/tree/main) 基础上保留目标执行督促、可插拔策略、ActivityWatch/屏幕时间/健康查询、行为观察和健康接收端。稳定性与兼容修复两边共用；实验分支持续同步 main。
 
-当前本地候选版本为 **0.7.0-experimental.1**，新增主动消息协调层与内置 Habit Coach，尚未公开发布。习惯模块默认关闭，启用步骤和模块边界见[开发说明](docs/development/proactive.md)。已发布的实验版可从 [0.6.1-experimental.1](https://github.com/lucifersteps/telos-harness/releases/tag/v0.6.1-experimental.1) 获取。
+当前本地候选版本为 **0.7.0-experimental.2**，新增主动消息协调层与内置 Habit Coach，尚未公开发布。习惯模块默认关闭，启用步骤和模块边界见[开发说明](docs/development/proactive.md)。已发布的实验版可从 [0.6.1-experimental.1](https://github.com/lucifersteps/telos-harness/releases/tag/v0.6.1-experimental.1) 获取。
 
 **事务交给 Telos 打理，忙碌也能有条不紊。**
 
