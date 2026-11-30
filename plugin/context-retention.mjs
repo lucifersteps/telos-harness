@@ -3,6 +3,7 @@
 import {createUserMessage} from '@deepseek-ai/dsh-llm';
 import {post} from './bridge.mjs';
 import {replaceSurface} from './surface-replace.mjs';
+import {STOP_REVIEW} from './stop-review.mjs';
 
 export const RETIRED='telos-history-retired',RECENT='telos-recent-checks';
 const message=e=>e?.type==='user/message'?e.data:e?.data?.message;
@@ -97,7 +98,7 @@ export class ContextRetention {
       if(!turn||!allowed.has(turn.turn)||!turn.complete)continue;
       if(e.type==='tool/result')retire.add(e.seq);
       if(e.type==='assistant/message'&&(!turn.users.length||e.seq!==turn.final))retire.add(e.seq);
-      if(e.type==='user/message'&&(['schedule','tool-jobs','time-context','repeat-tool-reminder'].includes(kind(e))))retire.add(e.seq);
+      if(e.type==='user/message'&&(['schedule','tool-jobs','time-context','repeat-tool-reminder',STOP_REVIEW].includes(kind(e))))retire.add(e.seq);
     }
     // One bounded, replaceable account of the last two delivered background
     // checks. This is historical evidence, never a new reminder or instruction.

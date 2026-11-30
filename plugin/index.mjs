@@ -22,6 +22,7 @@ import {businessContextView,stableContext} from './runtime-context.mjs';
 import {mountCurrentState,CurrentStateRegistry} from './current-state.mjs';
 import {mountContextRetention,compactChatHistory} from './context-retention.mjs';
 import {isQueueWake} from './proactive-queue.mjs';
+import {mountStopReview,isStopReview} from './stop-review.mjs';
 import {proactiveSchedule} from './schedule-compat.mjs';
 export const name='telos-wechat';
 export const inject=['agents','sessions','sessionQuery','sessionPersistence','storageDomain','systemPrompt','attachments','agentDefaultModel','telosBusiness','workingDirectory','tools'];
@@ -58,6 +59,7 @@ export async function apply(ctx) {
     const currentState=mountCurrentState(scope,agent);
     const retention=mountContextRetention(scope,agent,service);
     const proactiveTurn=proactive.mount(scope,agent);
+    mountStopReview(scope,agent);
     let businessContext;
     const presets=await mountHostTools(scope,agent);
     let compressionEngine=scope.get('compaction')??presets?.serviceFor(agent,'compaction');
@@ -86,10 +88,11 @@ export async function apply(ctx) {
       const hadWake=messages.some(isQueueWake);
       messages=messages.filter(message=>!isQueueWake(message));
       if(hadWake&&!messages.length)return {kind:'enter',messages:[]};
-      await proactiveTurn.prepare(messages);
+      const inputs=messages.filter(message=>!isStopReview(message));
+      await proactiveTurn.prepare(inputs);
       if(step>service.maxSteps)throw new Error('本轮已达到步骤限额，保留会话等待继续。');
-      if(messages.length)await post(service,'/prepare',{session:agent.session.id,
-        messages:messages.map(m=>({id:m.id,hasMedia:m.content.some(b=>b.type!=='text'),
+      if(inputs.length)await post(service,'/prepare',{session:agent.session.id,
+        messages:inputs.map(m=>({id:m.id,hasMedia:m.content.some(b=>b.type!=='text'),
           scheduled:isBackgroundMessage(m),text:isBackgroundMessage(m)?m.content.filter(b=>b.type==='text').map(b=>b.text).join(''):undefined}))},signal);
       // DSH assembles sections BEFORE pre-step, but projects their context in next().
       // Fill the same section after confirmation so this request sees its receipt.
