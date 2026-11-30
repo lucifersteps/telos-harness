@@ -54,18 +54,33 @@ def draft(title='测试会议'):
 
 class Model:
     def __init__(self,script):
-        self.script=list(script);self.requests=[];self.input_tokens=10;owner=self
+        # Keep existing scripted journeys indexed by their own model purpose.
+        # all_requests records every wire request, including stop verification.
+        self.script=list(script);self.requests=[];self.review_requests=[];self.all_requests=[];self.input_tokens=10;owner=self
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_POST(self):
                 request=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                owner.requests.append(request)
+                owner.all_requests.append(request)
                 owner.last_path=self.path
                 # Compaction is an independent model purpose; tests may route
                 # it without consuming scripted business replies/tool calls.
-                item=(owner.summary_reply if request.get('max_tokens')==8192 and hasattr(owner,'summary_reply')
-                      else owner.script.pop(0) if owner.script else '处理完毕。')
+                messages=request.get('messages',[])
+                last=messages[-1] if messages else {}
+                content=last.get('content','')
+                if isinstance(content,list):content='\n'.join(b.get('text','') for b in content if b.get('type')=='text')
+                reviewing=last.get('role')=='user' and '[TELOS STOP REVIEW]' in content
+                (owner.review_requests if reviewing else owner.requests).append(request)
+                if reviewing:
+                    # Existing journeys model a successful check of their final
+                    # reply. Stop-review regressions provide explicit corrections.
+                    item=(owner.review_script.pop(0) if getattr(owner,'review_script',None) else
+                          next((m.get('content','') for m in reversed(messages[:-1]) if m.get('role')=='assistant'),'处理完毕。'))
+                else:
+                    item=(owner.summary_reply if request.get('max_tokens')==8192 and hasattr(owner,'summary_reply')
+                          else owner.script.pop(0) if owner.script else '处理完毕。')
                 if callable(item):item=item(request)
+                if isinstance(item,list):item='\n'.join(b.get('text','') for b in item if b.get('type')=='text')
                 if isinstance(item,dict) and '_http_status' in item:
                     self.send_response(item['_http_status']);self.send_header('Content-Type','application/json');self.end_headers()
                     self.wfile.write(json.dumps({'error':{'message':'simulated model connection failure','type':'test_failure'}}).encode());return

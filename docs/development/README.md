@@ -4,6 +4,8 @@
 
 ## 源码与验证
 
+微信用户请求的结束核验见 [stop-review.md](stop-review.md)：每条用户输入在第一次自然结束前，复用 DSH 原生停止钩子和当前 loop 核验一次。
+
 - `plugin/`：Harness 插件入口、工具注册与原生语音适配。
 - `business.py`、`channel.py`、`settings.py`、`sidecar.py`：业务与微信本机组件。
 - `checkout/src/`：构建和测试所用的 Telos 业务源码快照。

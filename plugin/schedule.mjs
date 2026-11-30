@@ -4,6 +4,7 @@ import ScheduleService,{scheduleDomain,ScheduleInputError} from '@deepseek-ai/ds
 import * as ScheduleTools from '@deepseek-ai/dsh-tool-schedule';
 import {post} from './bridge.mjs';
 import {hasScheduleTargets,channelSchedule} from './schedule-compat.mjs';
+import {isStopReview} from './stop-review.mjs';
 
 // Both native timers and background-job notices are machine input. Reuse the
 // existing non-human turn protection and durable WeChat outbox for both.
@@ -61,12 +62,22 @@ export function conversationTurns(events) {
   for(const event of events){
     if(event.type==='turn/start')current={turn:event.data.turn,scheduled:false,inputs:[],users:[],text:''};
     if(!current)continue;
+    // inject() persists its inbox splice before pre-step. A step-limit or
+    // cancellation can prevent admission as user/message, but the old draft
+    // is already withheld as soon as verification has been requested.
+    if(event.type==='agent/inbox/spliced'&&event.data.inserted?.some(isStopReview)){
+      current.reviewing=true;current.text='';
+    }
     if(event.type==='user/message'){
+      if(isStopReview(event.data)){current.reviewing=true;current.text='';}
       if(isBackgroundMessage(event.data)){current.scheduled=true;current.inputs.push(event.data.id);}
       if(event.data.source?.kind==='user')current.users.push(event.data.id);
     }
     if(event.type==='assistant/message')current.text=event.data.message.content.filter(b=>b.type==='text').map(b=>b.text).join('');
     if(event.type==='turn/end'){
+      // A failed/cancelled verification must not release its unverified
+      // candidate or partial correction. Business receipts still render normally.
+      if(current.reviewing&&event.data.reason?.kind!=='completed')current.text='';
       turns.push({...current,seq:event.seq,finish:event.data});current=undefined;
     }
   }
