@@ -116,7 +116,11 @@ flowchart TD
 
 当前规则优先诊断缺乏计划（plan_missing），有明确计划后再判断缺乏执行（execution_gap），没有明显问题则具体肯定（on_track）；证据不足用 unknown。只输出一个主要问题和明确提醒，不做人格评价，不构建新的辅导状态机。仍保留 heartbeat / 固定提醒必发、followup 原条件、习惯边界及原通知节奏。
 
-除 activity_history 外，notify_user 还必须通过本轮目标、行动提醒事项、完整本地当日日历的查询校验。`proactive.policy.configs.goal_execution.goal_list_ids` 指定真实目标清单，`action_list_ids` 为空表示全部当前可读提醒事项清单（不扩大 Apple 权限范围）；目标来源未配置或已缺失时只能 unknown。配置变更按原配置保存规则生效。可信上下文 `policy.context.query_requirements` 提供来源和带时区的当日日界（支持夏令时）。
+除 activity_history 外，notify_user 还必须通过本轮目标、行动提醒事项、完整本地当日日历的查询校验。可信上下文 `policy.context.query_requirements` 提供来源和带时区的当日日界（支持夏令时）。`action_list_ids` 为空时读取全部当前可读提醒事项清单。
+
+`proactive.policy.configs.goal_execution.goal_list_ids` 非空时只使用指定的清单。固定来源缺失时保留 unknown。将它设为 `[]` 即可按月自动识别，无需每月重设。每轮根据 `day_start` 的本地年月，从不筛清单的提醒事项查询结果中匹配唯一的当月清单。名称支持「3月目标」「03月份目标清单」「2027年3月目标（无需勾选）」等形式，忽略空白和全角数字。保留历年清单时请标明年份。
+
+自动模式下，`policy.context.monthly_goal` 在查询前为 `pending`。下一模型步骤收到结果后，唯一匹配时为 `matched`，仅在当轮上下文提供匹配的 ID。未匹配、多份候选、分页期间匹配变化或读取失败时，分别返回 `missing`、`ambiguous`、`changed`、`unavailable`，只允许 unknown。不会将识别结果写回配置，也不会更改 Apple 清单或扩大系统授权。
 
 `plugin/proactive-plan.mjs` 包装真实 personalPlan 执行，检查 action、kind、清单及日程范围。提醒事项要求 include_completed=true，不按日期/文字/标签缩窄，涵盖逾期、无日期及已完成事项及备注；一次完整的全清单查询可同时满足目标和行动。只查目标、detail、窄时段日历不能替代完整计划。按 total/offset 合并同范围分页；漏页则拒绝发送。真实工具失败允许未知降级，未查询、在途、已取消、其他轮查询、同批预写通知均不能放行。下一模型步骤收到结果后才允许发送；人类输入、轮次结束或配置范围变化使临时记录失效。
 

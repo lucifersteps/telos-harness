@@ -82,7 +82,7 @@ window.__ModuleLoader__.load({id:'telos-harness',factory:require=>{
             policy?check('启用所选策略',policy.enabled,enabled=>setPolicy({enabled})):null,
             policy?small('一次只启用一个策略。停用会移除该策略的提示词和查询校验，心跳与固定提醒时间不变；普通聊天工具仍可使用。'):null,
             policy?.enabled?select('心跳通知方式',policyConfig.notification_mode,[['always','每次检查都发送'],['on_demand','有需要时发送，否则静默']],notification_mode=>setPolicyConfig({notification_mode})):null,
-            activePolicy?.goal_list_ids?small('目标来源：已配置 '+activePolicy.goal_list_ids.length+' 个清单；行动来源：'+(activePolicy.action_list_ids.length?'已配置 '+activePolicy.action_list_ids.length+' 个清单':'全部可读提醒事项清单')+'。读取失败时保留未知。'):null,
+            activePolicy?.goal_list_ids?small((activePolicy.goal_list_ids.length?'目标来源：已配置 '+activePolicy.goal_list_ids.length+' 个清单。':'自动识别当月唯一的目标清单，如「3月目标」或「2027年3月目标」，可附括号说明。')+'行动来源：'+(activePolicy.action_list_ids.length?'已配置 '+activePolicy.action_list_ids.length+' 个清单':'全部可读提醒事项清单')+'。读取失败时保留未知。'):null,
             policy?.id==='goal_execution'?check('单独发送此前行为观察',policyConfig.observation_enabled===true,observation_enabled=>setPolicyConfig({observation_enabled})):null,
             check('开启 heartbeat',proactive.heartbeat.enabled,v=>setHeartbeat({enabled:v})),
             field('检查间隔（分钟）',proactive.heartbeat.interval_minutes,v=>setHeartbeat({interval_minutes:Number(v)}),{type:'number',min:1,max:1440}),

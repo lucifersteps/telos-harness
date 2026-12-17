@@ -8,13 +8,15 @@ from test_proactive import configured
 from settings import read_config, write_config
 from test_schedule import wait
 from test_history import results, tool_text
+from test_current_state import states
 
-@pytest.mark.parametrize('failure',[False,True])
-def test_plan_prerequisites_in_real_host(tmp_path,failure):
+@pytest.mark.parametrize('failure,monthly',[(False,False),(True,False),(False,True)])
+def test_plan_prerequisites_in_real_host(tmp_path,failure,monthly):
     async def run():
         h=Harness(tmp_path,['已绑定。'])
         store=configured(tmp_path/'data',heartbeat=False,fixed=False)
-        config=read_config(tmp_path/'data');config['proactive']['goal_list_ids']=['list-001'];write_config(tmp_path/'data',config)
+        if not monthly:
+            config=read_config(tmp_path/'data');config['proactive']['goal_list_ids']=['list-001'];write_config(tmp_path/'data',config)
         try:
             await h.submit('绑定会话');await h.runtime.close()
             _,revision,_=store.sync()
@@ -22,6 +24,8 @@ def test_plan_prerequisites_in_real_host(tmp_path,failure):
             from datetime import datetime,timedelta
             from zoneinfo import ZoneInfo
             day=datetime.now(ZoneInfo('Asia/Shanghai')).replace(hour=0,minute=0,second=0,microsecond=0)
+            if monthly:
+                h.native.calendars[0]['title']=f'{day.year}年{day.month}月目标'
             def last_reads(request):
                 batch=call('all-reminders',{'action':'query','kind':'reminder','include_completed':True})
                 batch['tool_calls']+=call('full-calendar',{'action':'query','kind':'event','start':day.isoformat(),'end':(day+timedelta(days=1)).isoformat()})['tool_calls']
@@ -40,6 +44,11 @@ def test_plan_prerequisites_in_real_host(tmp_path,failure):
             assert sum('TELOS_PLAN_REQUIRED' in e for e in errors)>=3
             assert h.sent==['已绑定。','本地测试结果'] and not h.native.writes
             assert store.event(event,h.session)['message']=='本地测试结果'
+            if monthly:
+                context=states(h.model.requests[-1])[0]['current']['telos:proactive-context']['proactive']['policy']['context']
+                assert context['monthly_goal']=='matched'
+                assert context['query_requirements']['goal_list_ids']==['list-001']
+                assert context['query_checks']['goals']=='read'
         finally:await h.close()
     asyncio.run(run())
 

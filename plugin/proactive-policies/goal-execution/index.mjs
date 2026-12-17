@@ -30,6 +30,6 @@ export function create({now=Date.now}={}) {
         throw new Error('TELOS_EVIDENCE_UNKNOWN: 目标或计划来源未配置、不可读或已缺失，或行为工具不可用，本轮只能 assessment=unknown；不能据此批评或表扬。');
     },
     allowsRestrictedRead(name,args){return allowsHabitRead(event,name,args);},
-    context(){return {query_checks:plan.status(),...(observation?{activity_check:activity.status()}:{})};}
+    context(){return {...plan.monthlyContext(),query_checks:plan.status(),...(observation?{activity_check:activity.status()}:{})};}
   };
 }
